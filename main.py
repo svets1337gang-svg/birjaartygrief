@@ -10,8 +10,8 @@ from aiogram.types import BotCommand, ErrorEvent
 
 import config
 from database import Database
-from handlers import build_router
-from middlewares import UserMiddleware
+from routers import build_router
+from middlewares.user import UserMiddleware
 from scheduler import watcher
 
 log = logging.getLogger("bot")
