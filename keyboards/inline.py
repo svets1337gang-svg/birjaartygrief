@@ -4,7 +4,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 import config
-from constants import ACTIVE_STATUSES, STATUS_ICONS, STATUS_TITLES, fmt_id
+from constants import ACTIVE_STATUSES, BACK_TEXT, STATUS_ICONS, STATUS_TITLES, fmt_id
 
 
 def btn(text: str, data: str) -> InlineKeyboardButton:
@@ -47,7 +47,7 @@ def skip_kb() -> InlineKeyboardMarkup:
 
 def wish_kb() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.row(btn("Донат", "wish:donate"), btn("Токены", "wish:tokens"), btn("Оба", "wish:both"))
+    b.row(btn("Донат", "wish:donate"), btn("Токены", "wish:tokens"))
     b.row(btn("❌ Отмена", "cancel"))
     return b.as_markup()
 
@@ -76,24 +76,30 @@ def player_request_kb(req) -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
-def card_kb(req, connected: bool, is_main: bool):
-    if req["status"] not in ACTIVE_STATUSES:
-        return None
+def card_kb(req, connected: bool, is_main: bool, back=None):
     rid = req["id"]
     b = InlineKeyboardBuilder()
-    if connected:
-        b.row(btn("🔌 Отключиться", f"leave:{rid}"), btn("💬 Сделать активной", f"act:{rid}"))
-        b.row(btn("✅ Закрыть", f"sclose:{rid}"), btn("❌ Отклонить", f"rej:{rid}"))
-    else:
-        b.row(btn("🔗 Подключиться", f"join:{rid}"), btn("❌ Отклонить", f"rej:{rid}"))
-    if is_main:
+    if req["status"] in ACTIVE_STATUSES:
+        if connected:
+            b.row(btn("🔌 Отключиться", f"leave:{rid}"), btn("💬 Сделать активной", f"act:{rid}"))
+            b.row(btn("✅ Закрыть", f"sclose:{rid}"), btn("❌ Отклонить", f"rej:{rid}"))
+        else:
+            b.row(btn("🔗 Подключиться", f"join:{rid}"), btn("❌ Отклонить", f"rej:{rid}"))
+    b.row(btn("📜 История", f"hist:{rid}"))
+    if is_main and req["status"] in ACTIVE_STATUSES:
         b.row(btn("🔁 Переназначить", f"adm:reassign:{rid}"), btn("⛔ Принуд. закрыть", f"fclose:{rid}"))
+    if back:
+        b.row(btn(BACK_TEXT, back))
     return b.as_markup()
+
+
+def history_kb(rid, files: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardBuilder().row(btn(f"📎 Показать файлы ({files})", f"hfiles:{rid}")).as_markup()
 
 
 def join_kb(rid) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.row(btn("🔗 Подключиться", f"join:{rid}"), btn("📄 Открыть", f"sv:{rid}"))
+    b.row(btn("🔗 Подключиться", f"join:{rid}"), btn("📄 Открыть", f"sv:{rid}:p"))
     return b.as_markup()
 
 
@@ -105,11 +111,11 @@ def support_panel_kb() -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
-def support_list_kb(reqs, back="menu:support") -> InlineKeyboardMarkup:
+def support_list_kb(reqs, key="smy", back="menu:support") -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     for r in reqs:
-        b.row(btn(_req_label(r), f"sv:{r['id']}"))
-    b.row(btn("⬅️ Назад", back))
+        b.row(btn(_req_label(r), f"sv:{r['id']}:{key}"))
+    b.row(btn(BACK_TEXT, back))
     return b.as_markup()
 
 
@@ -134,7 +140,7 @@ def admin_filters_kb(counts: dict) -> InlineKeyboardMarkup:
 def admin_list_kb(reqs, status: str, page: int, total: int) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     for r in reqs:
-        b.row(btn(_req_label(r), f"sv:{r['id']}"))
+        b.row(btn(_req_label(r), f"av:{r['id']}:{status}:{page}"))
     pages = max(1, math.ceil(total / config.PAGE_SIZE))
     nav = []
     if page > 0:
@@ -169,5 +175,5 @@ def reassign_kb(rid, rows) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     for uid, label in rows:
         b.row(btn(_short(label, 32), f"adm:to:{rid}:{uid}"))
-    b.row(btn("⬅️ Отмена", f"sv:{rid}"))
+    b.row(btn("⬅️ Отмена", "menu:admin"))
     return b.as_markup()
