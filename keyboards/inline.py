@@ -20,10 +20,9 @@ def _req_label(r) -> str:
     return f"{STATUS_ICONS.get(r['status'], '')} {fmt_id(r['id'])} · {_short(r['server'])}"
 
 
-def main_menu(is_support=False, is_main=False) -> InlineKeyboardMarkup:
+def main_menu(is_support=False, is_main=False) -> InlineKeyboardMarkup | None:
+    """В inline-меню оставлены только служебные действия для персонала."""
     b = InlineKeyboardBuilder()
-    b.row(btn("📝 Создать заявку", "menu:new"))
-    b.row(btn("📂 Мои заявки", "menu:my"), btn("❓ Помощь", "menu:help"))
     if is_support:
         if config.WEBAPP_URL:
             b.row(InlineKeyboardButton(text="🖥 Открыть панель", web_app=WebAppInfo(url=config.WEBAPP_URL)))
@@ -31,7 +30,7 @@ def main_menu(is_support=False, is_main=False) -> InlineKeyboardMarkup:
             b.row(btn("🛠 Панель саппорта", "menu:support"))
     if is_main:
         b.row(btn("👑 Админ-панель", "menu:admin"))
-    return b.as_markup()
+    return b.as_markup() if is_support or is_main else None
 
 
 def home_kb() -> InlineKeyboardMarkup:
