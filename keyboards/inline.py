@@ -1,6 +1,6 @@
 import math
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 import config
@@ -25,7 +25,10 @@ def main_menu(is_support=False, is_main=False) -> InlineKeyboardMarkup:
     b.row(btn("📝 Создать заявку", "menu:new"))
     b.row(btn("📂 Мои заявки", "menu:my"), btn("❓ Помощь", "menu:help"))
     if is_support:
-        b.row(btn("🛠 Панель саппорта", "menu:support"))
+        if config.WEBAPP_URL:
+            b.row(InlineKeyboardButton(text="🖥 Открыть панель", web_app=WebAppInfo(url=config.WEBAPP_URL)))
+        else:
+            b.row(btn("🛠 Панель саппорта", "menu:support"))
     if is_main:
         b.row(btn("👑 Админ-панель", "menu:admin"))
     return b.as_markup()
