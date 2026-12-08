@@ -78,6 +78,80 @@ async def index():
     return FileResponse(BASE / "static" / "index.html")
 
 
+@app.get("/api/requests/{rid}/history")
+async def player_history(rid: int, request: Request, x_telegram_init_data: str = Header(default="")):
+    sid = await auth(request, x_telegram_init_data)
+    req = await request.app.state.db.get_request(rid)
+    if not req: raise HTTPException(404, "Request not found")
+    rows = await request.app.state.db.player_history(req["user_id"], rid)
+    return {"history": [{"id": r["id"], "number": fmt_id(r["id"]), "status": r["status"],
+        "server": r["server"], "created_at": r["created_at"], "last_activity": r["last_activity"]} for r in rows]}
+
+@app.get("/api/team")
+async def team(request: Request, x_telegram_init_data: str = Header(default="")):
+    sid = await auth(request, x_telegram_init_data); db=request.app.state.db
+    online=set(await db.online_supports()); rows=await db.list_supports()
+    return {"members":[{"id":r["user_id"],"name":(await db.get_user(r["user_id"]))["full_name"] if await db.get_user(r["user_id"]) else str(r["user_id"]),"online":r["user_id"] in online} for r in rows]}
+
+@app.get("/api/team/messages")
+async def team_messages(request: Request, after: int = 0, x_telegram_init_data: str = Header(default="")):
+    sid=await auth(request,x_telegram_init_data); db=request.app.state.db
+    rows=await db.team_history(after,100); await db.mark_team_read(sid)
+    return {"messages":[dict(r) for r in rows],"unread":await db.team_unread(sid)}
+
+@app.post("/api/team/messages")
+async def team_send(request: Request, text: str = Form(default=""), reply_to: int = Form(default=None),
+                    attachment: UploadFile = File(default=None), x_telegram_init_data: str = Header(default="")):
+    sid=await auth(request,x_telegram_init_data); db=request.app.state.db
+    if not text.strip() and not attachment: raise HTTPException(400,"Empty message")
+    file_id=None; filename=None
+    if attachment:
+        content=await attachment.read()
+        if len(content)>20*1024*1024: raise HTTPException(413,"File is larger than 20 MB")
+        sent=await request.app.state.bot.send_document(sid, BufferedInputFile(content, filename=attachment.filename or "file"))
+        file_id=sent.document.file_id if sent.document else None; filename=attachment.filename
+    mid=await db.add_team_message(sid,text,file_id,filename,reply_to)
+    rows=await db.team_history(mid-1,1)
+    payload={"type":"team_message","message":dict(rows[0])}
+    await publish(payload)
+    return {"ok":True,"id":mid}
+
+@app.get("/api/team/file/{message_id}")
+async def team_file(message_id: int, request: Request, x_telegram_init_data: str = Header(default="")):
+    await auth(request, x_telegram_init_data)
+    db, bot = request.app.state.db, request.app.state.bot
+    row = await db._one("SELECT * FROM team_messages WHERE id=?", (message_id,))
+    if not row or not row["file_id"]: raise HTTPException(404, "File not found")
+    info = await bot.get_file(row["file_id"])
+    stream = await bot.download_file(info.file_path)
+    return StreamingResponse(stream, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{row["file_name"] or "team-file"}"'})
+
+@app.get("/api/templates")
+async def get_templates(request: Request, x_telegram_init_data: str = Header(default="")):
+    await auth(request,x_telegram_init_data)
+    return {"templates":[dict(x) for x in await request.app.state.db.templates()]}
+
+@app.post("/api/templates")
+async def add_template(request: Request, title: str = Form(...), body: str = Form(...), x_telegram_init_data: str = Header(default="")):
+    sid=await auth(request,x_telegram_init_data)
+    if not title.strip() or not body.strip(): raise HTTPException(400,"Заполните название и текст")
+    await request.app.state.db.save_template(title.strip()[:80],body.strip()[:1000],sid)
+    return {"ok":True}
+
+@app.post("/api/typing")
+async def typing(request: Request, scope: str = Form("team"), target_id: int = Form(0), x_telegram_init_data: str = Header(default="")):
+    sid=await auth(request,x_telegram_init_data)
+    await request.app.state.db._exec("INSERT INTO typing_state(support_id,scope,target_id,updated_at) VALUES(?,?,?,?) ON CONFLICT(support_id,scope,target_id) DO UPDATE SET updated_at=excluded.updated_at",(sid,scope,target_id,int(time.time())))
+    await publish({"type":"typing","scope":scope,"target_id":target_id,"support_id":sid})
+    return {"ok":True}
+
+@app.get("/api/stats")
+async def app_stats(request: Request, x_telegram_init_data: str = Header(default="")):
+    await auth(request,x_telegram_init_data)
+    return await request.app.state.db.stats()
+
+
+
 @app.get("/api/requests")
 async def requests_list(request: Request, status: str = "all", user_id: int = None,
                         x_telegram_init_data: str = Header(default="")):
@@ -93,7 +167,8 @@ async def requests_list(request: Request, status: str = "all", user_id: int = No
             "id": r["id"], "number": fmt_id(r["id"]), "nick": _person(r),
             "server": r["server"], "status": r["status"], "last_activity": r["last_activity"],
             "last_sender": r["last_sender"], "supports": support_names,
-            "is_connected": sid in support_ids
+            "is_connected": sid in support_ids,
+            "unread": await db.request_unread(r["id"], sid)
         })
     return {"requests": result}
 
@@ -108,6 +183,8 @@ async def request_detail(rid: int, request: Request,
         raise HTTPException(404, "Request not found")
     supports = await db.request_support_rows(rid)
     messages = await db.last_messages(rid, 100)
+    await db.mark_request_read(rid, sid)
+    history = await db.player_history(req["user_id"], rid)
     return {
         "request": {
             "id": rid, "number": fmt_id(rid), "user_id": req["user_id"], "nick": _person(req),
@@ -117,7 +194,9 @@ async def request_detail(rid: int, request: Request,
             "supports": [{"id": s["support_id"], "name": s["full_name"] or s["username"] or str(s["support_id"])}
                          for s in supports], "is_connected": sid in [s["support_id"] for s in supports]
         },
-        "messages": [dict(m) for m in messages]
+        "messages": [dict(m) for m in messages],
+        "unread": await db.request_unread(rid, sid),
+        "history": [{"id": r["id"], "number": fmt_id(r["id"]), "status": r["status"], "server": r["server"], "created_at": r["created_at"]} for r in history]
     }
 
 
@@ -180,6 +259,22 @@ async def disconnect(rid: int, request: Request, x_telegram_init_data: str = Hea
     await publish({"type": "request", "request_id": rid})
     return {"ok": True}
 
+
+@app.post("/api/status/{rid}")
+async def set_request_status(rid: int, request: Request, status: str = Form(...),
+                             x_telegram_init_data: str = Header(default="")):
+    sid = await auth(request, x_telegram_init_data)
+    if status not in ("in_work", "waiting_player", "waiting_delivery"):
+        raise HTTPException(400, "Unsupported status")
+    db = request.app.state.db
+    req = await db.get_request(rid)
+    if not req or not await db.is_connected(rid, sid):
+        raise HTTPException(403, "Connect to the request first")
+    await db._exec("UPDATE requests SET status=?, last_activity=? WHERE id=?", (status, int(time.time()), rid))
+    await db._exec("INSERT INTO request_audit(request_id,actor_id,action,details,created_at) VALUES(?,?,?,?,?)",
+                   (rid,sid,"status",status,int(time.time())))
+    await publish({"type":"request","request_id":rid})
+    return {"ok":True}
 
 @app.post("/api/close/{rid}")
 async def close(rid: int, request: Request, x_telegram_init_data: str = Header(default="")):
