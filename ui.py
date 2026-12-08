@@ -20,6 +20,17 @@ async def show(bot: Bot, db: Database, chat_id: int, text: str, markup=None) -> 
     """Правит существующую панель; если её нет или она удалена — отправляет новую."""
     panel = await db.get_panel(chat_id)
     if panel:
+        # Домашняя панель может быть фотографией с подписью, остальные экраны — текстом.
+        try:
+            await bot.edit_message_caption(
+                chat_id=chat_id, message_id=panel, caption=text, reply_markup=markup
+            )
+            return panel
+        except TelegramBadRequest as e:
+            if "not modified" in str(e):
+                return panel
+        except TelegramAPIError as e:
+            log.debug("Подпись панели не отредактирована: %s", e)
         try:
             await bot.edit_message_text(text, chat_id=chat_id, message_id=panel, reply_markup=markup)
             return panel
@@ -54,3 +65,18 @@ async def cb_show(call, bot: Bot, db: Database, text: str, markup=None) -> int:
     """Показ из нажатия кнопки: правит единую панель."""
     await adopt(call, db)
     return await show(bot, db, call.message.chat.id, text, markup)
+
+
+async def fresh_photo(bot: Bot, db: Database, chat_id: int, photo_path: str,
+                      caption: str, markup=None) -> int:
+    """Создаёт приветственную фотопанель и удаляет предыдущую панель."""
+    from aiogram.types import FSInputFile
+
+    old = await db.get_panel(chat_id)
+    msg = await bot.send_photo(
+        chat_id, FSInputFile(photo_path), caption=caption, reply_markup=markup
+    )
+    await db.set_panel(chat_id, msg.message_id)
+    if old:
+        await delete_safe(bot, chat_id, old)
+    return msg.message_id

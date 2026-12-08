@@ -44,9 +44,14 @@ FIELD_LIMITS = {
 }
 
 GREETING = (
-    "Здравствуйте, я бот для переноса донатов с других серверов Minecraft на сервер ArtyGrief.\n"
-    "Работает так: вы отдаёте нам свой аккаунт — мы вам на нашем.\n"
-    "Сервера: любые большие копии (от 1.000 онлайна)."
+    "👋 <b>Привет! Это ArtyGrief Transfer</b>\\n\\n"
+    "Здесь ты можешь подать заявку на перенос доната с другого проекта на ArtyGrief.\\n\\n"
+    "Что есть в боте:\\n"
+    "📝 Создание заявки на перенос.\\n"
+    "📂 Просмотр своих заявок.\\n"
+    "💬 Общение с саппортом по заявке.\\n\\n"
+    "Чтобы начать, нажми <b>«Создать заявку»</b> и заполни необходимые поля.\\n\\n"
+    "<b>Приятной игры на ArtyGrief! 💛</b>"
 )
 
 HELP = (
@@ -67,3 +72,5 @@ WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
 if WEBAPP_URL and not WEBAPP_URL.startswith(("https://", "http://")):
     WEBAPP_URL = "https://" + WEBAPP_URL
 INACTIVITY_HOURS = _float("INACTIVITY_HOURS", WAIT_PLAYER_HOURS)
+
+WELCOME_IMAGE_PATH = os.path.join(os.path.dirname(__file__), "assets", "welcome.jpg")
