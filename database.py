@@ -4,7 +4,7 @@ from typing import Optional
 
 import aiosqlite
 
-ACTIVE_SQL = "('new','in_work','waiting_player')"
+ACTIVE_SQL = "('new','in_work','waiting_player','waiting_delivery')"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -80,6 +80,27 @@ CREATE TABLE IF NOT EXISTS support_online (
     support_id INTEGER PRIMARY KEY,
     connected_at INTEGER NOT NULL,
     last_seen INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, sender_id INTEGER NOT NULL, text TEXT, file_id TEXT,
+    file_name TEXT, reply_to INTEGER, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_reads (support_id INTEGER PRIMARY KEY, last_read_id INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS reply_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
+    created_by INTEGER NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS typing_state (
+    support_id INTEGER NOT NULL, scope TEXT NOT NULL, target_id INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL, PRIMARY KEY(support_id, scope, target_id)
+);
+CREATE TABLE IF NOT EXISTS request_reads (
+    request_id INTEGER NOT NULL, support_id INTEGER NOT NULL, last_read_message_id INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(request_id, support_id)
+);
+CREATE TABLE IF NOT EXISTS request_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, actor_id INTEGER NOT NULL,
+    action TEXT NOT NULL, details TEXT, created_at INTEGER NOT NULL
 );
 """
 
@@ -395,10 +416,66 @@ class Database:
             """SELECT s.support_id, u.username, u.full_name FROM request_supports s
                LEFT JOIN users u ON u.user_id=s.support_id WHERE s.request_id=? ORDER BY s.joined_at""", (rid,))
 
+    # ---------- дополнительные возможности Mini App ----------
+    async def player_history(self, uid, exclude_id=None):
+        if exclude_id:
+            return await self._all("SELECT * FROM requests WHERE user_id=? AND id<>? ORDER BY id DESC", (uid, exclude_id))
+        return await self._all("SELECT * FROM requests WHERE user_id=? ORDER BY id DESC", (uid,))
+
+    async def duplicate_active_request(self, uid, exclude_id=None):
+        if exclude_id:
+            return await self._one(f"SELECT * FROM requests WHERE user_id=? AND id<>? AND status IN {ACTIVE_SQL} ORDER BY id DESC LIMIT 1", (uid, exclude_id))
+        return await self._one(f"SELECT * FROM requests WHERE user_id=? AND status IN {ACTIVE_SQL} ORDER BY id DESC LIMIT 1", (uid,))
+
+    async def team_history(self, after_id=0, limit=100):
+        return await self._all("""SELECT tm.*, u.username, u.full_name FROM team_messages tm
+            LEFT JOIN users u ON u.user_id=tm.sender_id WHERE tm.id>? ORDER BY tm.id LIMIT ?""", (after_id, limit))
+
+    async def add_team_message(self, sender_id, text, file_id=None, file_name=None, reply_to=None):
+        cur = await self._exec("INSERT INTO team_messages(sender_id,text,file_id,file_name,reply_to,created_at) VALUES(?,?,?,?,?,?)",
+                               (sender_id,text,file_id,file_name,reply_to,now()))
+        return cur.lastrowid
+
+    async def team_unread(self, sid):
+        row = await self._one("SELECT COALESCE(MAX(id),0) m FROM team_messages")
+        last = await self._one("SELECT last_read_id FROM team_reads WHERE support_id=?", (sid,))
+        return max(0, row["m"] - (last["last_read_id"] if last else 0))
+
+    async def mark_team_read(self, sid):
+        row = await self._one("SELECT COALESCE(MAX(id),0) m FROM team_messages")
+        await self._exec("""INSERT INTO team_reads(support_id,last_read_id) VALUES(?,?)
+            ON CONFLICT(support_id) DO UPDATE SET last_read_id=excluded.last_read_id""", (sid,row["m"]))
+
+    async def save_template(self, title, body, sid):
+        await self._exec("INSERT INTO reply_templates(title,body,created_by,created_at) VALUES(?,?,?,?)", (title,body,sid,now()))
+
+    async def templates(self):
+        return await self._all("SELECT * FROM reply_templates ORDER BY id DESC")
+
+    async def mark_request_read(self, rid, sid):
+        row = await self._one("SELECT COALESCE(MAX(id),0) m FROM messages WHERE request_id=?", (rid,))
+        await self._exec("""INSERT INTO request_reads(request_id,support_id,last_read_message_id) VALUES(?,?,?)
+            ON CONFLICT(request_id,support_id) DO UPDATE SET last_read_message_id=excluded.last_read_message_id""", (rid,sid,row["m"]))
+
+    async def request_unread(self, rid, sid):
+        read = await self._one("SELECT last_read_message_id FROM request_reads WHERE request_id=? AND support_id=?", (rid,sid))
+        last = read["last_read_message_id"] if read else 0
+        row = await self._one("SELECT COUNT(*) c FROM messages WHERE request_id=? AND role='player' AND id>?", (rid,last))
+        return row["c"]
+
+    async def assign_least_loaded(self, rid):
+        rows = await self._all("""SELECT s.user_id, COUNT(DISTINCT CASE WHEN r.status IN ('new','in_work','waiting_player') THEN r.id END) load
+            FROM supports s LEFT JOIN request_supports rs ON rs.support_id=s.user_id
+            LEFT JOIN requests r ON r.id=rs.request_id GROUP BY s.user_id ORDER BY load ASC, s.is_main ASC, s.user_id ASC""")
+        if not rows: return None
+        sid = rows[0]["user_id"]
+        await self.connect_support(rid, sid)
+        return sid
+
     # ---------- статистика ----------
     async def stats(self) -> dict:
         res = {"total": await self.count_requests()}
-        for st in ("new", "in_work", "waiting_player", "done", "rejected"):
+        for st in ("new", "in_work", "waiting_player", "waiting_delivery", "done", "rejected"):
             res[st] = await self.count_requests(st)
         row = await self._one(
             "SELECT AVG(closed_at - created_at) a FROM requests WHERE status='done' AND closed_at IS NOT NULL")

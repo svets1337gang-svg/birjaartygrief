@@ -57,7 +57,6 @@ async def main():
         BotCommand(command="start", description="Главное меню"),
         BotCommand(command="my", description="Мои заявки"),
         BotCommand(command="help", description="Помощь"),
-        BotCommand(command="cancel", description="Отменить действие"),
     ])
 
     if config.WEBAPP_URL:

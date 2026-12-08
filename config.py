@@ -64,4 +64,6 @@ HELP = (
 
 WEBAPP_PORT = _int("WEBAPP_PORT", 8080)
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+if WEBAPP_URL and not WEBAPP_URL.startswith(("https://", "http://")):
+    WEBAPP_URL = "https://" + WEBAPP_URL
 INACTIVITY_HOURS = _float("INACTIVITY_HOURS", WAIT_PLAYER_HOURS)

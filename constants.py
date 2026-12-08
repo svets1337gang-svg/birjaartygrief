@@ -1,10 +1,11 @@
-ACTIVE_STATUSES = ("new", "in_work", "waiting_player")
+ACTIVE_STATUSES = ("new", "in_work", "waiting_player", "waiting_delivery")
 CLOSED_STATUSES = ("done", "rejected")
 
 STATUS_TITLES = {
     "new": "🆕 Новая",
     "in_work": "🛠 В работе",
     "waiting_player": "⏳ Ожидает ответа игрока",
+    "waiting_delivery": "📦 Ждёт выдачи",
     "done": "✅ Завершена",
     "rejected": "❌ Отклонена",
 }
@@ -12,6 +13,7 @@ STATUS_ICONS = {
     "new": "🆕",
     "in_work": "🛠",
     "waiting_player": "⏳",
+    "waiting_delivery": "📦",
     "done": "✅",
     "rejected": "❌",
 }
