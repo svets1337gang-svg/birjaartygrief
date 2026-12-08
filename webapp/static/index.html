@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#09090b"><title>ArtyGrief Support</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+<header class="top"><div><div class="brand">ARTYGRIEF <span>SUPPORT</span></div><div class="sub" id="subtitle">Панель заявок</div></div><button id="refresh" class="icon-btn">↻</button></header>
+<main id="list-screen">
+<div class="filters" id="filters">
+<button class="filter active" data-status="all">Все</button><button class="filter" data-status="new">Новые</button>
+<button class="filter" data-status="in_work">В работе</button><button class="filter" data-status="waiting_player">Ожидают</button>
+<button class="filter" data-status="done">Завершённые</button>
+</div><div id="requests" class="requests"><div class="empty">Загрузка заявок…</div></div>
+</main>
+<main id="chat-screen" class="hidden">
+<button id="back" class="back">← Все заявки</button>
+<section class="chat-head glass"><div><div class="req-number" id="req-number">#0000</div><div class="req-nick" id="req-nick">Игрок</div></div><div class="head-actions"><button id="close" class="action">Закрыть</button><button id="reject" class="action danger">Отклонить</button></div></section>
+<details class="details glass"><summary>Данные заявки</summary><div id="request-data" class="data-grid"></div></details>
+<div id="messages" class="messages"></div>
+<form id="send-form" class="composer"><label class="attach" for="file">＋</label><input id="file" type="file" hidden><input id="message" autocomplete="off" placeholder="Сообщение игроку…"><button class="send" type="submit">➤</button></form>
+<div class="bottom-actions"><button id="connect" class="action">Подключиться</button><button id="disconnect" class="action">Отключиться</button></div>
+</main>
+</div><div id="toast" class="toast"></div>
+<script src="/static/app.js"></script>
+</body></html>
