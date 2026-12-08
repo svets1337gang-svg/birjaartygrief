@@ -20,3 +20,5 @@ WISH_TITLES = {"donate": "Донат", "tokens": "Токены", "both": "Оба
 
 def fmt_id(rid: int) -> str:
     return f"#{int(rid):04d}"
+
+BACK_TEXT = "⬅️ Назад"

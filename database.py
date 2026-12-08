@@ -59,6 +59,21 @@ CREATE TABLE IF NOT EXISTS cards (
     message_id INTEGER NOT NULL,
     PRIMARY KEY (request_id, chat_id)
 );
+CREATE TABLE IF NOT EXISTS panels (
+    user_id INTEGER PRIMARY KEY,
+    message_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    sender_id INTEGER,
+    ctype TEXT,
+    text TEXT,
+    file_id TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_req ON messages(request_id, id);
 CREATE INDEX IF NOT EXISTS idx_requests_user ON requests(user_id);
 CREATE INDEX IF NOT EXISTS idx_requests_status ON requests(status);
 """
@@ -285,6 +300,46 @@ class Database:
 
     async def get_cards(self, rid):
         return await self._all("SELECT chat_id, message_id FROM cards WHERE request_id=?", (rid,))
+
+    # ---------- единое «панельное» сообщение ----------
+    async def get_panel(self, uid):
+        row = await self._one("SELECT message_id FROM panels WHERE user_id=?", (uid,))
+        return row["message_id"] if row else None
+
+    async def set_panel(self, uid, message_id):
+        await self._exec(
+            """INSERT INTO panels(user_id, message_id) VALUES(?,?)
+               ON CONFLICT(user_id) DO UPDATE SET message_id=excluded.message_id""", (uid, message_id))
+
+    async def is_card(self, chat_id, message_id) -> bool:
+        return await self._one(
+            "SELECT 1 FROM cards WHERE chat_id=? AND message_id=?", (chat_id, message_id)) is not None
+
+    # ---------- история переписки ----------
+    async def add_message(self, rid, role, sender_id, ctype, text, file_id=None):
+        await self._exec(
+            """INSERT INTO messages(request_id, role, sender_id, ctype, text, file_id, created_at)
+               VALUES(?,?,?,?,?,?,?)""", (rid, role, sender_id, ctype, text, file_id, now()))
+
+    async def last_messages(self, rid, limit=60):
+        rows = await self._all(
+            "SELECT * FROM messages WHERE request_id=? ORDER BY id DESC LIMIT ?", (rid, limit))
+        return list(reversed(rows))
+
+    async def count_messages(self, rid) -> int:
+        row = await self._one("SELECT COUNT(*) c FROM messages WHERE request_id=?", (rid,))
+        return row["c"]
+
+    async def count_files(self, rid) -> int:
+        row = await self._one(
+            "SELECT COUNT(*) c FROM messages WHERE request_id=? AND file_id IS NOT NULL", (rid,))
+        return row["c"]
+
+    async def file_messages(self, rid, limit=10):
+        rows = await self._all(
+            "SELECT * FROM messages WHERE request_id=? AND file_id IS NOT NULL ORDER BY id DESC LIMIT ?",
+            (rid, limit))
+        return list(reversed(rows))
 
     # ---------- фоновые проверки ----------
     async def to_mark_waiting(self, older_than_ts):
