@@ -155,7 +155,12 @@ async def on_wish(call: CallbackQuery, state: FSMContext, bot: Bot, db: Database
         await call.answer("Форма устарела, начните заново", show_alert=True)
         return
     data["wish"] = wish
+    duplicate = await db.duplicate_active_request(call.from_user.id)
+    if duplicate:
+        await call.answer(f"У вас уже есть активная заявка #{duplicate['id']:04d}. Сначала завершите её.", show_alert=True)
+        return
     rid = await db.create_request(call.from_user.id, data)
+    assigned_support = await db.assign_least_loaded(rid)
     await state.clear()
     await db.set_active(call.from_user.id, "player", rid)
     await log_event(db, rid, "Заявка создана игроком")
