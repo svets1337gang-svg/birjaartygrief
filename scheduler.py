@@ -17,7 +17,7 @@ async def run_checks(bot: Bot, db: Database):
     now = time.time()
 
     # 1) саппорт написал, игрок молчит -> «ожидает ответа игрока»
-    for req in await db.to_mark_waiting(now - config.WAIT_PLAYER_HOURS * 3600):
+    for req in await db.to_mark_waiting(now - config.INACTIVITY_HOURS * 3600):
         await db.set_waiting(req["id"])
         await safe_send(
             bot, req["user_id"],

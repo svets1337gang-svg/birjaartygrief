@@ -6,13 +6,14 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, ErrorEvent
+from aiogram.types import BotCommand, ErrorEvent, MenuButtonWebApp, WebAppInfo
 
 import config
 from database import Database
 from routers import build_router
 from middlewares.user import UserMiddleware
 from scheduler import watcher
+from webapp.api import app as webapp_app
 
 log = logging.getLogger("bot")
 
@@ -59,12 +60,42 @@ async def main():
         BotCommand(command="cancel", description="Отменить действие"),
     ])
 
-    task = asyncio.create_task(watcher(bot, db))
-    log.info("Бот запущен (long polling). Владелец: %s", config.MAIN_SUPPORT_ID)
+    if config.WEBAPP_URL:
+        for support_id in await db.support_ids():
+            try:
+                await bot.set_chat_menu_button(
+                    chat_id=support_id,
+                    menu_button=MenuButtonWebApp(text="Открыть панель", web_app=WebAppInfo(url=config.WEBAPP_URL))
+                )
+            except Exception:
+                log.warning("Не удалось установить Menu Button для саппорта %s", support_id)
+    else:
+        log.warning("WEBAPP_URL не задан — Mini App доступен только при ручной настройке Menu Button.")
+
+    import uvicorn
+    webapp_app.state.db = db
+    webapp_app.state.bot = bot
+    uv_config = uvicorn.Config(webapp_app, host="0.0.0.0", port=config.WEBAPP_PORT,
+                               log_level=config.LOG_LEVEL.lower(), access_log=False)
+    server = uvicorn.Server(uv_config)
+
+    async def run_api():
+        await server.serve()
+
+    tasks = [
+        asyncio.create_task(watcher(bot, db), name="request-watcher"),
+        asyncio.create_task(run_api(), name="webapp-api"),
+        asyncio.create_task(dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types()),
+                            name="telegram-polling"),
+    ]
+    log.info("Бот и Mini App запущены. API port=%s", config.WEBAPP_PORT)
     try:
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        await asyncio.gather(*tasks)
     finally:
-        task.cancel()
+        server.should_exit = True
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await bot.session.close()
         await db.close()
 

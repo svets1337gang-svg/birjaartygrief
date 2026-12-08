@@ -76,6 +76,11 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_req ON messages(request_id, id);
 CREATE INDEX IF NOT EXISTS idx_requests_user ON requests(user_id);
 CREATE INDEX IF NOT EXISTS idx_requests_status ON requests(status);
+CREATE TABLE IF NOT EXISTS support_online (
+    support_id INTEGER PRIMARY KEY,
+    connected_at INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL
+);
 """
 
 
@@ -97,6 +102,7 @@ class Database:
         await self.conn.execute("PRAGMA journal_mode=WAL")
         await self.conn.execute("PRAGMA busy_timeout=5000")
         await self.conn.executescript(SCHEMA)
+        await self.conn.execute("DELETE FROM support_online")
         await self.conn.commit()
         await self.ensure_owner()
 
@@ -358,6 +364,36 @@ class Database:
 
     async def mark_reminded(self, rid):
         await self._exec("UPDATE requests SET last_reminded_at=? WHERE id=?", (now(), rid))
+
+    # ---------- Mini App / online presence ----------
+    async def set_support_online(self, sid):
+        await self._exec(
+            """INSERT INTO support_online(support_id, connected_at, last_seen) VALUES(?,?,?)
+               ON CONFLICT(support_id) DO UPDATE SET last_seen=excluded.last_seen""",
+            (sid, now(), now()))
+
+    async def touch_support_online(self, sid):
+        await self._exec("UPDATE support_online SET last_seen=? WHERE support_id=?", (now(), sid))
+
+    async def set_support_offline(self, sid):
+        await self._exec("DELETE FROM support_online WHERE support_id=?", (sid,))
+
+    async def online_supports(self):
+        return [r["support_id"] for r in await self._all("SELECT support_id FROM support_online")]
+
+    async def request_rows_for_app(self, status=None, limit=100):
+        if status == "done":
+            return await self._all(
+                "SELECT * FROM requests WHERE status IN ('done','rejected') ORDER BY last_activity DESC LIMIT ?", (limit,))
+        if status and status != "all":
+            return await self._all(
+                "SELECT * FROM requests WHERE status=? ORDER BY last_activity DESC LIMIT ?", (status, limit))
+        return await self._all("SELECT * FROM requests ORDER BY last_activity DESC LIMIT ?", (limit,))
+
+    async def request_support_rows(self, rid):
+        return await self._all(
+            """SELECT s.support_id, u.username, u.full_name FROM request_supports s
+               LEFT JOIN users u ON u.user_id=s.support_id WHERE s.request_id=? ORDER BY s.joined_at""", (rid,))
 
     # ---------- статистика ----------
     async def stats(self) -> dict:

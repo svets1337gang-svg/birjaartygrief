@@ -61,3 +61,7 @@ HELP = (
     "5. Заявку можно закрыть в любой момент в «📂 Мои заявки». В закрытую заявку писать нельзя.\n\n"
     "Команды: /start — меню, /my — мои заявки, /cancel — отменить текущее действие.\n\n"
 )
+
+WEBAPP_PORT = _int("WEBAPP_PORT", 8080)
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+INACTIVITY_HOURS = _float("INACTIVITY_HOURS", WAIT_PLAYER_HOURS)
