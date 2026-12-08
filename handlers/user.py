@@ -44,14 +44,25 @@ PROMPTS = {
 
 
 async def _home(bot, db, chat_id, is_support, is_main, text=None, fresh=True):
-    fn = ui.fresh if fresh else ui.show
-    if fresh:
-        # Reply-клавиатура живёт отдельно от inline-панели и остаётся внизу чата.
+    if fresh and not text:
+        # Фото с приветствием и служебными inline-кнопками персонала.
+        await ui.fresh_photo(
+            bot,
+            db,
+            chat_id,
+            config.WELCOME_IMAGE_PATH,
+            config.GREETING,
+            kb.main_menu(is_support, is_main),
+        )
+        # Reply-клавиатура Telegram не может быть прикреплена к фотографии.
+        # Передаём её отдельным невидимым сообщением без текста-инструкции.
         await bot.send_message(
             chat_id,
-            "⌨️ Основные действия доступны на клавиатуре внизу чата.",
+            "\u2063",
             reply_markup=main_reply_kb(),
         )
+        return
+    fn = ui.fresh if fresh else ui.show
     await fn(bot, db, chat_id, text or config.GREETING, kb.main_menu(is_support, is_main))
 
 
