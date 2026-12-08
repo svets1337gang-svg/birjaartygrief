@@ -78,14 +78,26 @@ async def player_to_support(bot: Bot, db: Database, message: Message, rid: int):
     await log_chat(db, rid, "player", message.from_user.id, message)
     connected = await db.connected_supports(rid)
     recipients = await support_recipients(db, rid)
+    online = set(await db.online_supports())
     header = f"👤 <b>Сообщение от игрока</b> (заявка {fmt_id(rid)})"
     markup = None if connected else kb.join_kb(rid)
     delivered = False
     for sid in recipients:
+        # В открытой панели сообщение приходит через SSE; Telegram-уведомление не дублируем.
+        if sid in online:
+            delivered = True
+            continue
         ids = await relay_message(bot, message, sid, header, markup)
         for mid in ids:
             await db.map_message(sid, mid, rid)
         delivered = delivered or bool(ids)
+    try:
+        from webapp.api import publish
+        history = await db.last_messages(rid, 1)
+        if history:
+            await publish({"type": "message", "request_id": rid, "message": dict(history[-1])})
+    except Exception:
+        log.exception("Не удалось отправить сообщение в Mini App")
     if was_waiting:
         await refresh_cards(bot, db, rid)
     if delivered:
@@ -108,6 +120,13 @@ async def support_to_player(bot: Bot, db: Database, message: Message, rid: int, 
                        kb.support_panel_kb())
         return
     await log_chat(db, rid, "support", uid, message)
+    try:
+        from webapp.api import publish
+        history = await db.last_messages(rid, 1)
+        if history:
+            await publish({"type": "message", "request_id": rid, "message": dict(history[-1])})
+    except Exception:
+        log.exception("Не удалось отправить сообщение в Mini App")
     others = [s for s in await db.connected_supports(rid) if s != uid]
     if others:
         header = f"🛠 <b>Саппорт</b> {await person(db, uid)} → игроку (заявка {num})"

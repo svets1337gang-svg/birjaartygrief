@@ -168,6 +168,11 @@ async def on_wish(call: CallbackQuery, state: FSMContext, bot: Bot, db: Database
         kb.after_create_kb(rid))
     for sid in await db.support_ids():
         await send_card(bot, db, rid, sid)
+    try:
+        from webapp.api import publish
+        await publish({"type": "request", "request_id": rid})
+    except Exception:
+        pass
 
 
 # ---------- мои заявки ----------

@@ -4,7 +4,7 @@ import math
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, MenuButtonWebApp, MenuButtonDefault, WebAppInfo
 
 import config
 import ui
@@ -38,6 +38,12 @@ def _parse_id(command: CommandObject):
 async def do_add(bot: Bot, db: Database, by: int, uid: int, main: bool = False) -> str:
     inserted = await db.add_support(uid, by, main)
     if inserted:
+        if config.WEBAPP_URL:
+            try:
+                await bot.set_chat_menu_button(chat_id=uid, menu_button=MenuButtonWebApp(
+                    text="Открыть панель", web_app=WebAppInfo(url=config.WEBAPP_URL)))
+            except Exception:
+                log.exception("Не удалось установить Menu Button новому саппорту")
         await safe_send(bot, uid, "🛠 Вам выданы права " + ("главного саппорта" if main else "саппорта")
                         + ". Нажмите /start, чтобы открыть панель.")
         return f"✅ Пользователь <code>{uid}</code> добавлен как " + ("главный саппорт." if main else "саппорт.")
@@ -53,6 +59,10 @@ async def do_remove(bot: Bot, db: Database, uid: int) -> str:
     if not await db.is_support(uid):
         return f"ℹ️ Пользователь <code>{uid}</code> не является саппортом."
     rids = await db.remove_support(uid)
+    try:
+        await bot.set_chat_menu_button(chat_id=uid, menu_button=MenuButtonDefault())
+    except Exception:
+        pass
     for rid in rids:
         await refresh_cards(bot, db, rid)
     await safe_send(bot, uid, "Ваши права саппорта сняты.")
