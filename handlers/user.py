@@ -10,6 +10,7 @@ import ui
 from constants import ACTIVE_STATUSES, fmt_id
 from database import Database
 from keyboards import inline as kb
+from keyboards.reply import main_reply_kb
 from services import build_player_view, log_event, send_card
 from states import NewRequest
 
@@ -44,6 +45,13 @@ PROMPTS = {
 
 async def _home(bot, db, chat_id, is_support, is_main, text=None, fresh=True):
     fn = ui.fresh if fresh else ui.show
+    if fresh:
+        # Reply-клавиатура живёт отдельно от inline-панели и остаётся внизу чата.
+        await bot.send_message(
+            chat_id,
+            "⌨️ Основные действия доступны на клавиатуре внизу чата.",
+            reply_markup=main_reply_kb(),
+        )
     await fn(bot, db, chat_id, text or config.GREETING, kb.main_menu(is_support, is_main))
 
 
@@ -95,6 +103,30 @@ async def cb_home(call: CallbackQuery, state: FSMContext, bot: Bot, db: Database
 async def cb_help(call: CallbackQuery, bot: Bot, db: Database):
     await call.answer()
     await ui.cb_show(call, bot, db, config.HELP + config.GREETING, kb.home_kb())
+
+
+# ---------- постоянная нижняя клавиатура ----------
+@router.message(F.text == "📝 Создать заявку", StateFilter("*"))
+async def reply_new(message: Message, state: FSMContext, bot: Bot, db: Database):
+    await ui.delete_safe(bot, message.chat.id, message.message_id)
+    await state.clear()
+    await state.set_state(NewRequest.server)
+    await ui.fresh(bot, db, message.chat.id, INTRO + PROMPTS["server"], kb.cancel_kb())
+
+
+@router.message(F.text == "📂 Мои заявки", StateFilter("*"))
+async def reply_my(message: Message, state: FSMContext, bot: Bot, db: Database):
+    await ui.delete_safe(bot, message.chat.id, message.message_id)
+    await state.clear()
+    text, markup = await _my_list(db, message.from_user.id)
+    await ui.fresh(bot, db, message.chat.id, text, markup)
+
+
+@router.message(F.text == "❓ Помощь", StateFilter("*"))
+async def reply_help(message: Message, state: FSMContext, bot: Bot, db: Database):
+    await ui.delete_safe(bot, message.chat.id, message.message_id)
+    await state.clear()
+    await ui.fresh(bot, db, message.chat.id, config.HELP + config.GREETING, kb.home_kb())
 
 
 # ---------- создание заявки ----------
