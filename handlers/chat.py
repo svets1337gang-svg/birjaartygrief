@@ -4,10 +4,11 @@ from aiogram import Bot, F, Router
 from aiogram.filters import StateFilter
 from aiogram.types import CallbackQuery, Message, ReactionTypeEmoji
 
+import ui
 from constants import ACTIVE_STATUSES, fmt_id
 from database import Database
 from keyboards import inline as kb
-from services import person, refresh_cards, relay_message, support_recipients
+from services import log_chat, person, refresh_cards, relay_message, support_recipients
 
 log = logging.getLogger(__name__)
 router = Router()
@@ -55,7 +56,7 @@ async def resolve_player(db: Database, message: Message, uid: int):
             if req and req["user_id"] == uid:
                 if req["status"] in ACTIVE_STATUSES:
                     return mapped, None
-                return None, f"🔒 Заявка {fmt_id(mapped)} закрыта — писать в неё нельзя. Создайте новую через /start."
+                return None, f"🔒 Заявка {fmt_id(mapped)} закрыта — писать в неё нельзя. Создайте новую: /start."
     active = await db.get_active(uid, "player")
     if active:
         req = await db.get_request(active)
@@ -67,13 +68,14 @@ async def resolve_player(db: Database, message: Message, uid: int):
     if len(open_reqs) > 1:
         return None, ("У вас несколько открытых заявок. Выберите нужную в «📂 Мои заявки» → «Писать в эту заявку» "
                       "или ответьте (reply) на сообщение нужной заявки.")
-    return None, "У вас нет открытых заявок. Нажмите /start → «Создать заявку»."
+    return None, "У вас нет открытых заявок. Чтобы подать новую, нажмите «📝 Создать заявку»."
 
 
 async def player_to_support(bot: Bot, db: Database, message: Message, rid: int):
     req = await db.get_request(rid)
     was_waiting = req["status"] == "waiting_player"
     await db.touch(rid, "player")
+    await log_chat(db, rid, "player", message.from_user.id, message)
     connected = await db.connected_supports(rid)
     recipients = await support_recipients(db, rid)
     header = f"👤 <b>Сообщение от игрока</b> (заявка {fmt_id(rid)})"
@@ -89,7 +91,8 @@ async def player_to_support(bot: Bot, db: Database, message: Message, rid: int):
     if delivered:
         await _react(message)
     else:
-        await message.answer("⚠️ Не удалось доставить сообщение саппортам. Попробуйте позже.")
+        await ui.fresh(bot, db, message.chat.id, "⚠️ Не удалось доставить сообщение саппортам. Попробуйте позже.",
+                       kb.home_kb())
 
 
 async def support_to_player(bot: Bot, db: Database, message: Message, rid: int, uid: int):
@@ -100,8 +103,11 @@ async def support_to_player(bot: Bot, db: Database, message: Message, rid: int, 
     for mid in ids:
         await db.map_message(req["user_id"], mid, rid)
     if not ids:
-        await message.answer("⚠️ Не удалось доставить сообщение игроку (возможно, он заблокировал бота).")
+        await ui.fresh(bot, db, message.chat.id,
+                       "⚠️ Не удалось доставить сообщение игроку (возможно, он заблокировал бота).",
+                       kb.support_panel_kb())
         return
+    await log_chat(db, rid, "support", uid, message)
     others = [s for s in await db.connected_supports(rid) if s != uid]
     if others:
         header = f"🛠 <b>Саппорт</b> {await person(db, uid)} → игроку (заявка {num})"
@@ -112,9 +118,11 @@ async def support_to_player(bot: Bot, db: Database, message: Message, rid: int, 
 
 
 @router.message(StateFilter(None))
-async def on_message(message: Message, bot: Bot, db: Database, is_support: bool):
+async def on_message(message: Message, bot: Bot, db: Database, is_support: bool, is_main: bool):
+    chat_id = message.chat.id
     if message.text and message.text.startswith("/"):
-        await message.answer("Неизвестная команда. Откройте меню: /start")
+        await ui.delete_safe(bot, chat_id, message.message_id)
+        await ui.fresh(bot, db, chat_id, "Неизвестная команда. Вот меню:", kb.main_menu(is_support, is_main))
         return
     uid = message.from_user.id
     sup_err = None
@@ -127,7 +135,7 @@ async def on_message(message: Message, bot: Bot, db: Database, is_support: bool)
     if rid:
         await player_to_support(bot, db, message, rid)
         return
-    await message.answer(sup_err or err)
+    await ui.fresh(bot, db, chat_id, sup_err or err, kb.main_menu(is_support, is_main))
 
 
 @router.callback_query()

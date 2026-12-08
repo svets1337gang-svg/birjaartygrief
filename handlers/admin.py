@@ -7,12 +7,13 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 import config
+import ui
 from constants import ACTIVE_STATUSES, STATUS_TITLES, fmt_id
 from database import Database
 from filters import IsMain
 from keyboards import inline as kb
-from services import (edit_or_send, fmt_duration, notify_supports, person, plain_name, refresh_cards,
-                      safe_send, send_card)
+from services import (fmt_duration, log_event, person, plain_name, refresh_cards, safe_send, send_card,
+                      send_history, show_card)
 from states import AdminStates
 
 log = logging.getLogger(__name__)
@@ -69,7 +70,7 @@ async def do_demote(bot: Bot, db: Database, uid: int) -> str:
     return f"🔻 <code>{uid}</code> больше не главный саппорт."
 
 
-async def _sups_view(db: Database):
+async def _sups_view(db: Database, prefix: str = ""):
     rows = []
     lines = ["👥 <b>Саппорты</b>"]
     for s in await db.list_supports():
@@ -78,64 +79,68 @@ async def _sups_view(db: Database):
         rows.append((uid, await plain_name(db, uid), main))
         lines.append(("⭐ " if main else "• ") + await person(db, uid)
                      + (" — владелец" if uid == config.MAIN_SUPPORT_ID else ""))
-    return "\n".join(lines), kb.supports_kb(rows, config.MAIN_SUPPORT_ID)
+    text = "\n".join(lines)
+    return (prefix + "\n\n" + text if prefix else text), kb.supports_kb(rows, config.MAIN_SUPPORT_ID)
+
+
+async def _cmd_result(message: Message, bot: Bot, db: Database, text: str):
+    await ui.delete_safe(bot, message.chat.id, message.message_id)
+    await ui.fresh(bot, db, message.chat.id, text, kb.admin_menu_kb())
 
 
 # ---------- команды ----------
 @router.message(Command("admin"), StateFilter("*"))
-async def cmd_admin(message: Message, state: FSMContext):
+async def cmd_admin(message: Message, state: FSMContext, bot: Bot, db: Database):
     await state.clear()
-    await message.answer(ADMIN_TEXT, reply_markup=kb.admin_menu_kb())
+    await ui.delete_safe(bot, message.chat.id, message.message_id)
+    await ui.fresh(bot, db, message.chat.id, ADMIN_TEXT, kb.admin_menu_kb())
 
 
 @router.message(Command("supports"), StateFilter("*"))
-async def cmd_supports(message: Message, db: Database):
+async def cmd_supports(message: Message, bot: Bot, db: Database):
     text, markup = await _sups_view(db)
-    await message.answer(text, reply_markup=markup)
+    await ui.delete_safe(bot, message.chat.id, message.message_id)
+    await ui.fresh(bot, db, message.chat.id, text, markup)
 
 
 @router.message(Command("add_support"), StateFilter("*"))
 async def cmd_add_support(message: Message, command: CommandObject, bot: Bot, db: Database):
     uid = _parse_id(command)
-    if uid is None:
-        await message.answer("Использование: <code>/add_support &lt;id&gt;</code>")
-        return
-    await message.answer(await do_add(bot, db, message.from_user.id, uid))
+    text = ("Использование: <code>/add_support &lt;id&gt;</code>" if uid is None
+            else await do_add(bot, db, message.from_user.id, uid))
+    await _cmd_result(message, bot, db, text)
 
 
 @router.message(Command("remove_support"), StateFilter("*"))
 async def cmd_remove_support(message: Message, command: CommandObject, bot: Bot, db: Database):
     uid = _parse_id(command)
-    if uid is None:
-        await message.answer("Использование: <code>/remove_support &lt;id&gt;</code>")
-        return
-    await message.answer(await do_remove(bot, db, uid))
+    text = ("Использование: <code>/remove_support &lt;id&gt;</code>" if uid is None
+            else await do_remove(bot, db, uid))
+    await _cmd_result(message, bot, db, text)
 
 
 @router.message(Command("add_main"), StateFilter("*"))
 async def cmd_add_main(message: Message, command: CommandObject, bot: Bot, db: Database):
     uid = _parse_id(command)
-    if uid is None:
-        await message.answer("Использование: <code>/add_main &lt;id&gt;</code>")
-        return
-    await message.answer(await do_add(bot, db, message.from_user.id, uid, main=True))
+    text = ("Использование: <code>/add_main &lt;id&gt;</code>" if uid is None
+            else await do_add(bot, db, message.from_user.id, uid, main=True))
+    await _cmd_result(message, bot, db, text)
 
 
 @router.message(Command("remove_main"), StateFilter("*"))
 async def cmd_remove_main(message: Message, command: CommandObject, bot: Bot, db: Database):
     uid = _parse_id(command)
-    if uid is None:
-        await message.answer("Использование: <code>/remove_main &lt;id&gt;</code>")
-        return
-    await message.answer(await do_demote(bot, db, uid))
+    text = ("Использование: <code>/remove_main &lt;id&gt;</code>" if uid is None
+            else await do_demote(bot, db, uid))
+    await _cmd_result(message, bot, db, text)
 
 
 # ---------- меню ----------
 @router.callback_query(F.data == "menu:admin", StateFilter("*"))
-async def cb_admin(call: CallbackQuery, state: FSMContext):
+async def cb_admin(call: CallbackQuery, state: FSMContext, bot: Bot, db: Database):
     await state.clear()
     await call.answer()
-    await edit_or_send(call, ADMIN_TEXT, kb.admin_menu_kb())
+    await ui.cb_show(call, bot, db, ADMIN_TEXT, kb.admin_menu_kb())
 
 
 @router.callback_query(F.data == "adm:noop")
@@ -144,16 +149,16 @@ async def cb_noop(call: CallbackQuery):
 
 
 @router.callback_query(F.data == "menu:requests")
-async def cb_filters(call: CallbackQuery, db: Database):
+async def cb_filters(call: CallbackQuery, bot: Bot, db: Database):
     counts = {"all": await db.count_requests()}
     for st in STATUS_TITLES:
         counts[st] = await db.count_requests(st)
     await call.answer()
-    await edit_or_send(call, "📋 <b>Заявки</b> — выберите фильтр по статусу:", kb.admin_filters_kb(counts))
+    await ui.cb_show(call, bot, db, "📋 <b>Заявки</b> — выберите фильтр по статусу:", kb.admin_filters_kb(counts))
 
 
 @router.callback_query(F.data.startswith("adm:list:"))
-async def cb_list(call: CallbackQuery, db: Database):
+async def cb_list(call: CallbackQuery, bot: Bot, db: Database):
     _, _, status, page = call.data.split(":")
     page = max(0, int(page))
     total = await db.count_requests(status)
@@ -164,11 +169,22 @@ async def cb_list(call: CallbackQuery, db: Database):
     text = f"📋 <b>{FILTER_TITLES.get(status, status)}</b> — всего: {total}"
     if not reqs:
         text += "\nЗаявок нет."
-    await edit_or_send(call, text, kb.admin_list_kb(reqs, status, page, total))
+    await ui.cb_show(call, bot, db, text, kb.admin_list_kb(reqs, status, page, total))
+
+
+@router.callback_query(F.data.startswith("av:"))
+async def cb_view(call: CallbackQuery, bot: Bot, db: Database):
+    _, rid, status, page = call.data.split(":")
+    if not await db.get_request(int(rid)):
+        await call.answer("Заявка не найдена", show_alert=True)
+        return
+    await call.answer()
+    await ui.adopt(call, db)
+    await show_card(bot, db, int(rid), call.from_user.id, f"adm:list:{status}:{page}")
 
 
 @router.callback_query(F.data == "adm:stats")
-async def cb_stats(call: CallbackQuery, db: Database):
+async def cb_stats(call: CallbackQuery, bot: Bot, db: Database):
     s = await db.stats()
     text = (
         "📊 <b>Статистика</b>\n\n"
@@ -183,15 +199,15 @@ async def cb_stats(call: CallbackQuery, db: Database):
         f"👥 Саппортов: {s['supports']}"
     )
     await call.answer()
-    await edit_or_send(call, text, kb.admin_menu_kb())
+    await ui.cb_show(call, bot, db, text, kb.admin_menu_kb())
 
 
 # ---------- саппорты ----------
 @router.callback_query(F.data == "adm:sups")
-async def cb_sups(call: CallbackQuery, db: Database):
+async def cb_sups(call: CallbackQuery, bot: Bot, db: Database):
     text, markup = await _sups_view(db)
     await call.answer()
-    await edit_or_send(call, text, markup)
+    await ui.cb_show(call, bot, db, text, markup)
 
 
 @router.callback_query(F.data.startswith(("adm:promote:", "adm:demote:", "adm:rm:")))
@@ -208,34 +224,37 @@ async def cb_sup_action(call: CallbackQuery, bot: Bot, db: Database):
     else:
         msg = await do_remove(bot, db, uid)
     await call.answer("Готово")
-    text, markup = await _sups_view(db)
-    await edit_or_send(call, msg + "\n\n" + text, markup)
+    text, markup = await _sups_view(db, msg)
+    await ui.cb_show(call, bot, db, text, markup)
+
+
+_ADD_PROMPT = ("➕ <b>Новый саппорт</b>\nОтправьте Telegram ID числом. "
+               "Человек должен хотя бы раз нажать /start у бота.")
 
 
 @router.callback_query(F.data == "adm:addsup")
-async def cb_addsup(call: CallbackQuery, state: FSMContext):
+async def cb_addsup(call: CallbackQuery, state: FSMContext, bot: Bot, db: Database):
     await state.clear()
     await state.set_state(AdminStates.add_support)
     await call.answer()
-    await call.message.answer(
-        "Отправьте Telegram ID нового саппорта (числом). Он должен хотя бы раз нажать /start у бота. /cancel — отмена.",
-        reply_markup=kb.cancel_kb())
+    await ui.cb_show(call, bot, db, _ADD_PROMPT, kb.cancel_kb())
 
 
 @router.message(AdminStates.add_support, F.text, ~F.text.startswith("/"))
 async def on_addsup(message: Message, state: FSMContext, bot: Bot, db: Database):
+    await ui.delete_safe(bot, message.chat.id, message.message_id)
     try:
         uid = int(message.text.strip())
     except ValueError:
-        await message.answer("Нужен числовой ID. Попробуйте ещё раз или /cancel.")
+        await ui.show(bot, db, message.chat.id, "⚠️ Нужен числовой ID.\n\n" + _ADD_PROMPT, kb.cancel_kb())
         return
     await state.clear()
-    await message.answer(await do_add(bot, db, message.from_user.id, uid), reply_markup=kb.admin_menu_kb())
+    await ui.show(bot, db, message.chat.id, await do_add(bot, db, message.from_user.id, uid), kb.admin_menu_kb())
 
 
 # ---------- переназначение ----------
 @router.callback_query(F.data.startswith("adm:reassign:"))
-async def cb_reassign(call: CallbackQuery, db: Database):
+async def cb_reassign(call: CallbackQuery, bot: Bot, db: Database):
     rid = int(call.data.split(":")[2])
     req = await db.get_request(rid)
     if not req or req["status"] not in ACTIVE_STATUSES:
@@ -243,9 +262,10 @@ async def cb_reassign(call: CallbackQuery, db: Database):
         return
     rows = [(sid, await plain_name(db, sid)) for sid in await db.support_ids()]
     await call.answer()
-    await call.message.answer(
-        f"🔁 Кому назначить заявку {fmt_id(rid)}? Остальные саппорты будут отключены от неё.",
-        reply_markup=kb.reassign_kb(rid, rows))
+    await ui.cb_show(
+        call, bot, db,
+        f"🔁 <b>Переназначение заявки {fmt_id(rid)}</b>\nВыберите саппорта. Остальные будут отключены от заявки.",
+        kb.reassign_kb(rid, rows))
 
 
 @router.callback_query(F.data.startswith("adm:to:"))
@@ -263,10 +283,12 @@ async def cb_reassign_to(call: CallbackQuery, bot: Bot, db: Database):
     await db.reassign(rid, target)
     num = fmt_id(rid)
     who = await person(db, target)
+    await log_event(db, rid, f"Заявка переназначена на {await plain_name(db, target)}")
     for sid in old:
         await safe_send(bot, sid, f"🔁 Заявка {num} переназначена на {who}.")
-    await safe_send(bot, target, f"🔁 Вам назначена заявка {num}. Вы подключены и она стала активной.")
+    await safe_send(bot, target, f"🔁 Вам назначена заявка {num}. Вы подключены, она стала активной.")
     await send_card(bot, db, rid, target)
+    await send_history(bot, db, rid, target, skip_empty=True)
     await refresh_cards(bot, db, rid)
-    await call.answer("Заявка переназначена", show_alert=True)
-    await call.message.edit_text(f"✅ Заявка {num} переназначена на {who}.")
+    await call.answer("Заявка переназначена")
+    await ui.cb_show(call, bot, db, f"✅ Заявка {num} переназначена на {who}.", kb.admin_menu_kb())
