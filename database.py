@@ -123,6 +123,12 @@ class Database:
         await self.conn.execute("PRAGMA journal_mode=WAL")
         await self.conn.execute("PRAGMA busy_timeout=5000")
         await self.conn.executescript(SCHEMA)
+        for ddl in ("ALTER TABLE panels ADD COLUMN kind TEXT DEFAULT 'text'",
+                    "ALTER TABLE panels ADD COLUMN kbd_msg INTEGER"):
+            try:
+                await self.conn.execute(ddl)
+            except Exception:  # колонка уже есть
+                pass
         await self.conn.execute("DELETE FROM support_online")
         await self.conn.commit()
         await self.ensure_owner()
@@ -333,10 +339,25 @@ class Database:
         row = await self._one("SELECT message_id FROM panels WHERE user_id=?", (uid,))
         return row["message_id"] if row else None
 
-    async def set_panel(self, uid, message_id):
+    async def get_panel_info(self, uid):
+        """-> (message_id | None, kind 'photo'|'text')"""
+        row = await self._one("SELECT message_id, kind FROM panels WHERE user_id=?", (uid,))
+        return (row["message_id"], row["kind"] or "text") if row else (None, "text")
+
+    async def set_panel(self, uid, message_id, kind="text"):
         await self._exec(
-            """INSERT INTO panels(user_id, message_id) VALUES(?,?)
-               ON CONFLICT(user_id) DO UPDATE SET message_id=excluded.message_id""", (uid, message_id))
+            """INSERT INTO panels(user_id, message_id, kind) VALUES(?,?,?)
+               ON CONFLICT(user_id) DO UPDATE SET message_id=excluded.message_id, kind=excluded.kind""",
+            (uid, message_id, kind))
+
+    async def get_kbd_msg(self, uid):
+        row = await self._one("SELECT kbd_msg FROM panels WHERE user_id=?", (uid,))
+        return row["kbd_msg"] if row else None
+
+    async def set_kbd_msg(self, uid, message_id):
+        await self._exec(
+            """INSERT INTO panels(user_id, message_id, kind, kbd_msg) VALUES(?,0,'text',?)
+               ON CONFLICT(user_id) DO UPDATE SET kbd_msg=excluded.kbd_msg""", (uid, message_id))
 
     async def is_card(self, chat_id, message_id) -> bool:
         return await self._one(

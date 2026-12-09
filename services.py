@@ -153,6 +153,8 @@ async def build_card(db: Database, req, viewer_id: int, back=None):
         lines += ["", f"❌ Отклонена {fmt_dt(req['closed_at'])} саппортом {await person(db, req['closed_by'])}"]
         if req["comment"]:
             lines.append(f"💬 Причина: {esc(req['comment'])}")
+    if req["status"] in ACTIVE_STATUSES and viewer_id not in sup:
+        lines += ["", "✍️ Просто напишите сообщение — вы автоматически подключитесь к заявке."]
     markup = kb.card_kb(req, viewer_id in sup, await db.is_main(viewer_id), back)
     return "\n".join(lines), markup
 
@@ -178,6 +180,44 @@ async def build_player_view(db: Database, req) -> str:
     return "\n".join(lines)
 
 
+async def notify_new_request(bot: Bot, db: Database, rid: int):
+    """Саппортам — только короткое уведомление: создана заявка и её номер."""
+    hub_publish = None
+    try:
+        from webapp.api import publish as hub_publish
+    except Exception:  # noqa: BLE001
+        pass
+    if hub_publish:
+        try:
+            await hub_publish({"type": "request", "request_id": rid})
+        except Exception:  # noqa: BLE001
+            log.exception("Не удалось уведомить Mini App о новой заявке")
+    for sid in await db.support_ids():
+        await safe_send(bot, sid, f"🆕 Создана новая заявка {fmt_id(rid)}")
+
+
+async def connect_support_flow(bot: Bot, db: Database, rid: int, uid: int, with_history: bool = True) -> bool:
+    """Подключает саппорта к заявке (кнопка, первое сообщение, Mini App). True — подключился только что."""
+    before = await db.connected_supports(rid)
+    if not await db.connect_support(rid, uid):
+        await db.set_active(uid, "support", rid)
+        return False
+    await db.set_active(uid, "support", rid)
+    req = await db.get_request(rid)
+    num = fmt_id(rid)
+    await log_event(db, rid, f"Саппорт {await plain_name(db, uid)} подключился")
+    if before:
+        await notify_supports(
+            bot, db, rid, f"➕ Саппорт {await person(db, uid)} подключился к заявке {num}.", exclude=(uid,))
+    else:
+        await safe_send(bot, req["user_id"],
+                        f"👨‍💻 Ваша заявка {num} принята в работу. Саппорт напишет вам в этом чате.")
+    await refresh_cards(bot, db, rid)
+    if with_history:
+        await send_history(bot, db, rid, uid, skip_empty=True)
+    return True
+
+
 async def send_card(bot: Bot, db: Database, rid: int, chat_id: int):
     """Отдельное сообщение-уведомление с карточкой (обновляется при изменениях)."""
     req = await db.get_request(rid)
@@ -200,7 +240,7 @@ async def show_card(bot: Bot, db: Database, rid: int, chat_id: int, back=None):
     if not req:
         return
     text, markup = await build_card(db, req, chat_id, back)
-    await ui.show(bot, db, chat_id, text, markup)
+    await ui.show(bot, db, chat_id, text, markup, photo=False)
 
 
 async def refresh_cards(bot: Bot, db: Database, rid: int, also=None):
