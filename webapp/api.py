@@ -15,7 +15,7 @@ from aiogram.exceptions import TelegramAPIError
 
 import config
 from constants import ACTIVE_STATUSES, fmt_id
-from services import close_request, reject_request
+from services import close_request, connect_support_flow, esc, reject_request
 
 log = logging.getLogger(__name__)
 BASE = Path(__file__).parent
@@ -209,26 +209,29 @@ async def send_message(request: Request, rid: int = Form(...), text: str = Form(
     req = await db.get_request(rid)
     if not req or req["status"] not in ACTIVE_STATUSES:
         raise HTTPException(404, "Active request not found")
-    if not await db.is_connected(rid, sid):
-        raise HTTPException(403, "Connect to the request first")
     if not text.strip() and not attachment:
         raise HTTPException(400, "Empty message")
+    if not await db.is_connected(rid, sid):  # писать можно без кнопки «Подключиться» — подключаем автоматически
+        await connect_support_flow(bot, db, rid, sid, with_history=False)
+    header = f"💬 <b>Сообщение от саппорта</b> (заявка {fmt_id(rid)})"
     try:
         if attachment:
             content = await attachment.read()
             if len(content) > 20 * 1024 * 1024:
                 raise HTTPException(413, "File is larger than 20 MB")
             file = BufferedInputFile(content, filename=attachment.filename or "attachment")
-            sent = await bot.send_document(req["user_id"], file, caption=text[:1024] or None)
+            cap = header + (f"\n\n{esc(text)}" if text.strip() else "")
+            sent = await bot.send_document(req["user_id"], file, caption=cap[:1024])
             file_id = sent.document.file_id if sent.document else None
             ctype = "document"
             stored_text = text
         else:
-            sent = await bot.send_message(req["user_id"], text[:4096])
+            sent = await bot.send_message(req["user_id"], f"{header}\n\n{esc(text)}"[:4096])
             file_id, ctype, stored_text = None, "text", text
     except TelegramAPIError as e:
         log.warning("WebApp message delivery failed: %s", e)
         raise HTTPException(502, "Telegram could not deliver the message")
+    await db.map_message(req["user_id"], sent.message_id, rid)
     await db.add_message(rid, "support", sid, ctype, stored_text, file_id)
     await db.touch(rid, "support")
     row = dict((await db.last_messages(rid, 1))[-1])
@@ -243,8 +246,7 @@ async def connect(rid: int, request: Request, x_telegram_init_data: str = Header
     req = await db.get_request(rid)
     if not req or req["status"] not in ACTIVE_STATUSES:
         raise HTTPException(404, "Active request not found")
-    await db.connect_support(rid, sid)
-    await db.set_active(sid, "support", rid)
+    await connect_support_flow(request.app.state.bot, db, rid, sid, with_history=False)
     await publish({"type": "request", "request_id": rid})
     return {"ok": True}
 
