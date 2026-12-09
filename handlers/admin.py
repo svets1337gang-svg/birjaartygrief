@@ -190,6 +190,9 @@ async def cb_view(call: CallbackQuery, bot: Bot, db: Database):
         return
     await call.answer()
     await ui.adopt(call, db)
+    req = await db.get_request(int(rid))
+    if req["status"] in ACTIVE_STATUSES:
+        await db.set_active(call.from_user.id, "support", int(rid))
     await show_card(bot, db, int(rid), call.from_user.id, f"adm:list:{status}:{page}")
 
 

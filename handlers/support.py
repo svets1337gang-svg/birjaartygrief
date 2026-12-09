@@ -10,7 +10,7 @@ from constants import ACTIVE_STATUSES, fmt_id
 from database import Database
 from filters import IsSupport
 from keyboards import inline as kb
-from services import (card_target, log_event, notify_supports, person, plain_name, refresh_cards,
+from services import (card_target, connect_support_flow, log_event, notify_supports, person, plain_name, refresh_cards,
                       reject_request, safe_send, send_files, send_history, show_card)
 from states import RejectRequest
 
@@ -63,13 +63,15 @@ async def cb_view(call: CallbackQuery, bot: Bot, db: Database):
         return
     await call.answer()
     await ui.adopt(call, db)
+    req = await db.get_request(rid)
+    if req["status"] in ACTIVE_STATUSES:
+        await db.set_active(call.from_user.id, "support", rid)  # можно сразу писать — подключение автоматическое
     await show_card(bot, db, rid, call.from_user.id, back)
 
 
 @router.callback_query(F.data.startswith("join:"))
 async def cb_join(call: CallbackQuery, bot: Bot, db: Database):
     rid = int(call.data.split(":")[1])
-    uid = call.from_user.id
     req = await db.get_request(rid)
     if not req:
         await call.answer("Заявка не найдена", show_alert=True)
@@ -77,23 +79,11 @@ async def cb_join(call: CallbackQuery, bot: Bot, db: Database):
     if req["status"] not in ACTIVE_STATUSES:
         await call.answer("Заявка уже закрыта", show_alert=True)
         return
-    before = await db.connected_supports(rid)
-    if not await db.connect_support(rid, uid):
-        await db.set_active(uid, "support", rid)
-        await call.answer("Вы уже подключены к этой заявке")
-        return
-    await db.set_active(uid, "support", rid)
-    await call.answer("Вы подключились. Ваши сообщения будут уходить игроку.", show_alert=True)
-    num = fmt_id(rid)
-    await log_event(db, rid, f"Саппорт {await plain_name(db, uid)} подключился")
-    if before:
-        await notify_supports(
-            bot, db, rid, f"➕ Саппорт {await person(db, uid)} подключился к заявке {num}.", exclude=(uid,))
+    if await connect_support_flow(bot, db, rid, call.from_user.id):
+        await call.answer("Вы подключились. Ваши сообщения будут уходить игроку.", show_alert=True)
     else:
-        await safe_send(bot, req["user_id"],
-                        f"👨‍💻 Ваша заявка {num} принята в работу. Саппорт напишет вам в этом чате.")
+        await call.answer("Вы уже подключены к этой заявке")
     await refresh_cards(bot, db, rid, also=card_target(call))
-    await send_history(bot, db, rid, uid, skip_empty=True)
 
 
 @router.callback_query(F.data.startswith("leave:"))

@@ -11,7 +11,7 @@ from constants import ACTIVE_STATUSES, fmt_id
 from database import Database
 from keyboards import inline as kb
 from keyboards.reply import main_reply_kb
-from services import build_player_view, log_event, send_card
+from services import build_player_view, log_event, notify_new_request
 from states import NewRequest
 
 log = logging.getLogger(__name__)
@@ -43,25 +43,12 @@ PROMPTS = {
 }
 
 
+REPLY_KB_TEXT = "⌨️ Меню — кнопками под полем ввода."
+
+
 async def _home(bot, db, chat_id, is_support, is_main, text=None, fresh=True):
-    if fresh and not text:
-        # Фото с приветствием и служебными inline-кнопками персонала.
-        await ui.fresh_photo(
-            bot,
-            db,
-            chat_id,
-            config.WELCOME_IMAGE_PATH,
-            config.GREETING,
-            kb.main_menu(is_support, is_main),
-        )
-        # Reply-клавиатура Telegram не может быть прикреплена к фотографии.
-        # Передаём её отдельным невидимым сообщением без текста-инструкции.
-        await bot.send_message(
-            chat_id,
-            "\u2063",
-            reply_markup=main_reply_kb(),
-        )
-        return
+    # Нижняя клавиатура ставится один раз на пользователя (с нормальным текстом, без пустых сообщений)
+    await ui.ensure_reply_kb(bot, db, chat_id, main_reply_kb(), REPLY_KB_TEXT)
     fn = ui.fresh if fresh else ui.show
     await fn(bot, db, chat_id, text or config.GREETING, kb.main_menu(is_support, is_main))
 
@@ -77,7 +64,7 @@ async def cmd_start(message: Message, state: FSMContext, bot: Bot, db: Database,
 @router.message(Command("help"), StateFilter("*"))
 async def cmd_help(message: Message, bot: Bot, db: Database):
     await ui.delete_safe(bot, message.chat.id, message.message_id)
-    await ui.fresh(bot, db, message.chat.id, config.HELP + config.GREETING, kb.home_kb())
+    await ui.fresh(bot, db, message.chat.id, config.HELP.rstrip(), kb.home_kb())
 
 
 @router.message(Command("cancel"), StateFilter("*"))
@@ -113,7 +100,7 @@ async def cb_home(call: CallbackQuery, state: FSMContext, bot: Bot, db: Database
 @router.callback_query(F.data == "menu:help", StateFilter("*"))
 async def cb_help(call: CallbackQuery, bot: Bot, db: Database):
     await call.answer()
-    await ui.cb_show(call, bot, db, config.HELP + config.GREETING, kb.home_kb())
+    await ui.cb_show(call, bot, db, config.HELP.rstrip(), kb.home_kb())
 
 
 # ---------- постоянная нижняя клавиатура ----------
@@ -137,7 +124,7 @@ async def reply_my(message: Message, state: FSMContext, bot: Bot, db: Database):
 async def reply_help(message: Message, state: FSMContext, bot: Bot, db: Database):
     await ui.delete_safe(bot, message.chat.id, message.message_id)
     await state.clear()
-    await ui.fresh(bot, db, message.chat.id, config.HELP + config.GREETING, kb.home_kb())
+    await ui.fresh(bot, db, message.chat.id, config.HELP.rstrip(), kb.home_kb())
 
 
 # ---------- создание заявки ----------
@@ -214,8 +201,7 @@ async def on_wish(call: CallbackQuery, state: FSMContext, bot: Bot, db: Database
         "Как только саппорт возьмёт её в работу, бот сообщит вам. Все сообщения по заявке приходят сюда: "
         "отвечайте обычными сообщениями, при необходимости присылайте скриншоты и файлы.",
         kb.after_create_kb(rid))
-    for sid in await db.support_ids():
-        await send_card(bot, db, rid, sid)
+    await notify_new_request(bot, db, rid)
     try:
         from webapp.api import publish
         await publish({"type": "request", "request_id": rid})

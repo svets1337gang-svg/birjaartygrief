@@ -8,7 +8,7 @@ import ui
 from constants import ACTIVE_STATUSES, fmt_id
 from database import Database
 from keyboards import inline as kb
-from services import log_chat, person, refresh_cards, relay_message, support_recipients
+from services import connect_support_flow, log_chat, person, refresh_cards, relay_message, support_recipients
 
 log = logging.getLogger(__name__)
 router = Router()
@@ -31,20 +31,18 @@ async def resolve_support(db: Database, message: Message, uid: int):
                 num = fmt_id(mapped)
                 if req["status"] not in ACTIVE_STATUSES:
                     return None, f"🔒 Заявка {num} закрыта — писать в неё нельзя."
-                if not await db.is_connected(mapped, uid):
-                    return None, f"Вы не подключены к заявке {num}. Нажмите «Подключиться» в её карточке."
-                return mapped, None
+                return mapped, None  # не подключён — подключим автоматически при отправке
     active = await db.get_active(uid, "support")
     if active:
         req = await db.get_request(active)
-        if req and req["status"] in ACTIVE_STATUSES and await db.is_connected(active, uid):
+        if req and req["status"] in ACTIVE_STATUSES and req["user_id"] != uid:
             return active, None
     open_reqs = await db.support_open_requests(uid)
     if len(open_reqs) == 1:
         return open_reqs[0]["id"], None
     if len(open_reqs) > 1:
         return None, ("У вас несколько заявок в работе. Ответьте (reply) на сообщение нужной заявки "
-                      "или выберите активную кнопкой «💬 Сделать активной» в карточке (/support).")
+                      "или откройте её карточку в панели саппорта (/support) — и пишите.")
     return None, None
 
 
@@ -80,7 +78,9 @@ async def player_to_support(bot: Bot, db: Database, message: Message, rid: int):
     recipients = await support_recipients(db, rid)
     online = set(await db.online_supports())
     header = f"👤 <b>Сообщение от игрока</b> (заявка {fmt_id(rid)})"
-    markup = None if connected else kb.join_kb(rid)
+    if not connected:
+        header += "\n↩️ <i>Ответьте на это сообщение, чтобы взять заявку в работу.</i>"
+    markup = None
     delivered = False
     for sid in recipients:
         # В открытой панели сообщение приходит через SSE; Telegram-уведомление не дублируем.
@@ -108,6 +108,8 @@ async def player_to_support(bot: Bot, db: Database, message: Message, rid: int):
 
 
 async def support_to_player(bot: Bot, db: Database, message: Message, rid: int, uid: int):
+    if not await db.is_connected(rid, uid):
+        await connect_support_flow(bot, db, rid, uid)
     req = await db.get_request(rid)
     await db.touch(rid, "support")
     num = fmt_id(rid)
